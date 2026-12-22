@@ -1,0 +1,42 @@
+# Gateway con micros simulados, aislado del compose de desarrollo.
+name: buks-gateway-tests
+
+x-fake: &fake
+  image: python:3.12-alpine
+  command: python -u /fake_service.py
+  init: true
+  volumes:
+    - ./fake_service.py:/fake_service.py:ro
+
+services:
+  gateway:
+    image: envoyproxy/envoy:v1.40.2
+    volumes:
+      - ../envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "127.0.0.1:18080:8080"
+
+  authentication:
+    <<: *fake
+    environment: {SERVICE: authentication}
+  catalogue:
+    <<: *fake
+    environment: {SERVICE: catalogue}
+  buddy-reads:
+    <<: *fake
+    environment: {SERVICE: buddy-reads}
+  stats-progress:
+    <<: *fake
+    environment: {SERVICE: stats-progress}
+  notifications:
+    <<: *fake
+    environment: {SERVICE: notifications}
+  reviews:
+    <<: *fake
+    environment: {SERVICE: reviews}
+  recommendations:
+    <<: *fake
+    environment: {SERVICE: recommendations}
+  library:
+    <<: *fake
+    environment: {SERVICE: library}

@@ -1,0 +1,16 @@
+# Gateway en local. Los micros se conectan a la red `buks` con su nombre (`catalogue`, `library`...).
+name: buks-gateway
+
+services:
+  gateway:
+    image: envoyproxy/envoy:v1.40.2
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    networks:
+      - buks
+
+networks:
+  buks:
+    name: buks
