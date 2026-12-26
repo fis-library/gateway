@@ -96,6 +96,7 @@ El 429 llega por defecto como texto plano. Habrá que darle el formato `{code, m
 | Cualquier otra | 404 `{code, message}` | — |
 
 - La ruta llega al micro **completa**, sin quitar el prefijo.
+- También pasa la ruta sin nada detrás, como `/api/v1/reviews`: es la colección principal de algunos micros.
 - En local, el gateway escucha en `http://localhost:8080`, el puerto que ya usa el proxy del frontend.
 - Las llamadas entre micros van por la red interna y no pasan por el gateway.
 

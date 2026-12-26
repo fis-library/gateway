@@ -55,7 +55,7 @@ En los micros Django, `DJANGO_ALLOWED_HOSTS` tiene que incluir el host con el qu
 
 ## Rutas
 
-Solo pasa `/api/v1/<micro>/`, y la ruta llega completa al micro. Los micros son `authentication`, `catalogue`, `buddy-reads`, `stats-progress`, `notifications`, `reviews`, `recommendations` y `library`.
+Solo pasan `/api/v1/<micro>` y todo lo que cuelga de ella, y la ruta llega completa al micro. Los micros son `authentication`, `catalogue`, `buddy-reads`, `stats-progress`, `notifications`, `reviews`, `recommendations` y `library`.
 
 Para añadir otro, en `envoy.yaml`: una ruta en `routes`, **encima de la última**, y su cluster en `clusters`. Añade también su nombre en los tests.
 

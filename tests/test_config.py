@@ -25,7 +25,7 @@ def test_last_route_catches_everything_else():
 def test_each_service_route_points_to_its_cluster():
     for route in SERVICE_ROUTES:
         name = route["route"]["cluster"]
-        assert route["match"] == {"prefix": f"/api/v1/{name}/"}
+        assert route["match"] == {"path_separated_prefix": f"/api/v1/{name}"}
         assert name in CLUSTERS, f"La ruta de {name} apunta a un cluster que no existe"
 
 

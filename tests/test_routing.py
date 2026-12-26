@@ -32,6 +32,15 @@ def test_each_prefix_reaches_its_service(service):
     assert response.json()["path"] == f"/api/v1/{service}/things/1?q=garc%C3%ADa&limit=2"
 
 
+@pytest.mark.parametrize("service", SERVICES)
+@pytest.mark.parametrize("ending", ["", "/", "?page=2"])
+def test_base_path_reaches_its_service(service, ending):
+    response = call(f"/api/v1/{service}{ending}")
+    assert response.status_code == 200
+    assert response.json()["service"] == service
+    assert response.json()["path"] == f"/api/v1/{service}{ending}"
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 def test_method_body_and_token_are_kept(method):
     response = call(
@@ -49,7 +58,7 @@ def test_method_body_and_token_are_kept(method):
 
 @pytest.mark.parametrize(
     "path",
-    ["/", "/api/v1/", "/api/v1/health", "/api/v1/catalogue", "/api/v1/catalogueX/books", "/api/v2/catalogue/books"],
+    ["/", "/api/v1/", "/api/v1/health", "/api/v1/catalogueX", "/api/v1/catalogueX/books", "/api/v2/catalogue/books"],
 )
 def test_unknown_route_returns_404(path):
     assert_gateway_error(call(path), 404, "NOT_FOUND")
