@@ -1,0 +1,188 @@
+# Configuración del API Gateway de bUkS.
+# Para añadir un micro: una ruta en `routes`, encima de la última, y su cluster en `clusters`.
+static_resources:
+  listeners:
+    - name: http
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 8080}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: gateway
+
+                # La IP del cliente es la de la conexión, no la que diga en X-Forwarded-For.
+                use_remote_address: true
+                # Resuelve los `..` antes de elegir la ruta, para que no se salten el prefijo.
+                normalize_path: true
+
+                # X-Request-ID: conserva el que llega, lo genera si falta y lo devuelve siempre.
+                preserve_external_request_id: true
+                always_set_request_id_in_response: true
+
+                # Una línea por petición, sin los parámetros de la URL: pueden llevar datos sensibles.
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        json_format:
+                          timestamp: "%START_TIME%"
+                          level: INFO
+                          service: gateway
+                          message: "%REQ(:METHOD)% %PATH(NQ)% %RESPONSE_CODE%"
+                          requestId: "%REQ(X-REQUEST-ID)%"
+                          durationMs: "%DURATION%"
+                          upstream: "%UPSTREAM_CLUSTER%"
+                          reason: "%RESPONSE_CODE_DETAILS%"
+
+                # Solo da formato a los errores del gateway. Los de los micros pasan intactos.
+                local_reply_config:
+                  mappers:
+                    - filter:
+                        status_code_filter:
+                          comparison: {op: EQ, value: {default_value: 404}}
+                      body_format_override:
+                        json_format: {code: NOT_FOUND, message: "La ruta no existe."}
+                    - filter:
+                        status_code_filter:
+                          comparison: {op: EQ, value: {default_value: 502}}
+                      body_format_override:
+                        json_format: {code: BAD_GATEWAY, message: "El servicio ha dado una respuesta no válida."}
+                    - filter:
+                        status_code_filter:
+                          comparison: {op: EQ, value: {default_value: 503}}
+                      body_format_override:
+                        json_format: {code: SERVICE_UNAVAILABLE, message: "El servicio no está disponible. Inténtalo más tarde."}
+                    - filter:
+                        status_code_filter:
+                          comparison: {op: EQ, value: {default_value: 504}}
+                      body_format_override:
+                        json_format: {code: GATEWAY_TIMEOUT, message: "El servicio ha tardado demasiado en responder."}
+                  body_format:
+                    json_format: {code: GATEWAY_ERROR, message: "El gateway no ha podido procesar la petición."}
+
+                route_config:
+                  name: micros
+                  # Permite que la última ruta apunte a un cluster que no existe.
+                  # A cambio, Envoy no avisa de una errata en las demás: lo hace tests/test_config.py.
+                  validate_clusters: false
+                  virtual_hosts:
+                    - name: buks
+                      domains: ["*"]
+
+                      # CORS: qué páginas web pueden llamar al gateway desde el navegador.
+                      # Se configura solo aquí. Los micros no deben hacerlo.
+                      typed_per_filter_config:
+                        envoy.filters.http.cors:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
+                          # PENDIENTE (W6): al desplegar en producción, añadir aquí el dominio del frontend.
+                          allow_origin_string_match:
+                            - exact: http://localhost:5173
+                          allow_methods: GET, POST, PUT, PATCH, DELETE
+                          allow_headers: authorization, content-type, x-request-id
+                          expose_headers: x-request-id, location, retry-after
+                          max_age: "600"
+                          # A los orígenes no permitidos les contesta el gateway, no el micro.
+                          forward_not_matching_preflights: false
+
+                      # Prefijo estricto (ADR 001). La ruta llega completa al micro.
+                      routes:
+                        - {match: {prefix: /api/v1/authentication/}, route: {cluster: authentication, timeout: 15s}}
+                        - {match: {prefix: /api/v1/catalogue/}, route: {cluster: catalogue, timeout: 15s}}
+                        - {match: {prefix: /api/v1/buddy-reads/}, route: {cluster: buddy-reads, timeout: 15s}}
+                        - {match: {prefix: /api/v1/stats-progress/}, route: {cluster: stats-progress, timeout: 15s}}
+                        - {match: {prefix: /api/v1/notifications/}, route: {cluster: notifications, timeout: 15s}}
+                        - {match: {prefix: /api/v1/reviews/}, route: {cluster: reviews, timeout: 15s}}
+                        - {match: {prefix: /api/v1/recommendations/}, route: {cluster: recommendations, timeout: 15s}}
+                        - {match: {prefix: /api/v1/library/}, route: {cluster: library, timeout: 15s}}
+                        # SIEMPRE LA ÚLTIMA: recoge lo que no encaja con ningún micro y devuelve 404.
+                        # No añadas micros debajo: su ruta nunca se alcanzaría.
+                        # `unknown` no existe a propósito. Con `direct_response` Envoy no aplica CORS
+                        # y el frontend no podría leer el error.
+                        - {match: {prefix: /}, route: {cluster: unknown, cluster_not_found_response_code: NOT_FOUND}}
+
+                http_filters:
+                  - name: envoy.filters.http.cors
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.Cors
+                  # El router va siempre el último: es el que envía la petición al micro.
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  # Cada micro se busca por su nombre en la red, siempre en el puerto 8000.
+  clusters:
+    - name: authentication
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: authentication
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: authentication, port_value: 8000}}}
+    - name: catalogue
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: catalogue
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: catalogue, port_value: 8000}}}
+    - name: buddy-reads
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: buddy-reads
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: buddy-reads, port_value: 8000}}}
+    - name: stats-progress
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: stats-progress
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: stats-progress, port_value: 8000}}}
+    - name: notifications
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: notifications
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: notifications, port_value: 8000}}}
+    - name: reviews
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: reviews
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: reviews, port_value: 8000}}}
+    - name: recommendations
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: recommendations
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: recommendations, port_value: 8000}}}
+    - name: library
+      type: STRICT_DNS
+      dns_lookup_family: V4_ONLY
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: library
+        endpoints:
+          - lb_endpoints:
+              - endpoint: {address: {socket_address: {address: library, port_value: 8000}}}

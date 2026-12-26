@@ -1,0 +1,42 @@
+"""Revisa envoy.yaml sin arrancar nada.
+
+Envoy no comprueba al arrancar que cada ruta apunte a un cluster que existe
+(`validate_clusters: false`, por la última ruta). Lo comprueban estos tests.
+"""
+from pathlib import Path
+
+import yaml
+
+from conftest import SERVICES
+
+CONFIG = yaml.safe_load((Path(__file__).parents[1] / "envoy.yaml").read_text(encoding="utf-8"))["static_resources"]
+HTTP = CONFIG["listeners"][0]["filter_chains"][0]["filters"][0]["typed_config"]
+ROUTES = HTTP["route_config"]["virtual_hosts"][0]["routes"]
+SERVICE_ROUTES, LAST_ROUTE = ROUTES[:-1], ROUTES[-1]
+CLUSTERS = [cluster["name"] for cluster in CONFIG["clusters"]]
+
+
+def test_last_route_catches_everything_else():
+    assert LAST_ROUTE["match"] == {"prefix": "/"}, "La ruta con prefix '/' tiene que ser la última"
+    assert LAST_ROUTE["route"]["cluster"] not in CLUSTERS
+    assert LAST_ROUTE["route"]["cluster_not_found_response_code"] == "NOT_FOUND"
+
+
+def test_each_service_route_points_to_its_cluster():
+    for route in SERVICE_ROUTES:
+        name = route["route"]["cluster"]
+        assert route["match"] == {"prefix": f"/api/v1/{name}/"}
+        assert name in CLUSTERS, f"La ruta de {name} apunta a un cluster que no existe"
+
+
+def test_routes_clusters_and_tested_services_match():
+    routes = [route["route"]["cluster"] for route in SERVICE_ROUTES]
+    assert sorted(routes) == sorted(CLUSTERS) == sorted(SERVICES)
+
+
+def test_each_cluster_points_to_its_service():
+    for cluster in CONFIG["clusters"]:
+        assignment = cluster["load_assignment"]
+        address = assignment["endpoints"][0]["lb_endpoints"][0]["endpoint"]["address"]["socket_address"]
+        assert assignment["cluster_name"] == cluster["name"]
+        assert address == {"address": cluster["name"], "port_value": 8000}
