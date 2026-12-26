@@ -5,6 +5,8 @@ import requests
 
 from conftest import BASE_URL, SERVICES, compose, wait_for
 
+pytestmark = pytest.mark.usefixtures("gateway")
+
 
 def call(path, method="GET", **kwargs):
     return requests.request(method, BASE_URL + path, timeout=25, **kwargs)

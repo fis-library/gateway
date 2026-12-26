@@ -38,7 +38,7 @@ def wait_for(service, status=200, timeout=40):
     raise AssertionError(f"{service}: se esperaba {status} y lo último fue {last}")
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def gateway():
     try:
         compose("up", "-d")
@@ -50,7 +50,7 @@ def gateway():
 
 
 @pytest.fixture
-def stopped_service():
+def stopped_service(gateway):
     """Apaga Reseñas durante el test y la vuelve a arrancar al terminar."""
     compose("stop", "--timeout", "2", "reviews")
     yield "reviews"
