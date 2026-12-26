@@ -88,15 +88,16 @@ static_resources:
                           forward_not_matching_preflights: false
 
                       # Prefijo estricto (ADR 001). La ruta llega completa al micro.
+                      # `path_separated_prefix` acepta /api/v1/reviews y /api/v1/reviews/..., pero no /api/v1/reviewsX.
                       routes:
-                        - {match: {prefix: /api/v1/authentication/}, route: {cluster: authentication, timeout: 15s}}
-                        - {match: {prefix: /api/v1/catalogue/}, route: {cluster: catalogue, timeout: 15s}}
-                        - {match: {prefix: /api/v1/buddy-reads/}, route: {cluster: buddy-reads, timeout: 15s}}
-                        - {match: {prefix: /api/v1/stats-progress/}, route: {cluster: stats-progress, timeout: 15s}}
-                        - {match: {prefix: /api/v1/notifications/}, route: {cluster: notifications, timeout: 15s}}
-                        - {match: {prefix: /api/v1/reviews/}, route: {cluster: reviews, timeout: 15s}}
-                        - {match: {prefix: /api/v1/recommendations/}, route: {cluster: recommendations, timeout: 15s}}
-                        - {match: {prefix: /api/v1/library/}, route: {cluster: library, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/authentication}, route: {cluster: authentication, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/catalogue}, route: {cluster: catalogue, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/buddy-reads}, route: {cluster: buddy-reads, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/stats-progress}, route: {cluster: stats-progress, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/notifications}, route: {cluster: notifications, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/reviews}, route: {cluster: reviews, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/recommendations}, route: {cluster: recommendations, timeout: 15s}}
+                        - {match: {path_separated_prefix: /api/v1/library}, route: {cluster: library, timeout: 15s}}
                         # SIEMPRE LA ÚLTIMA: recoge lo que no encaja con ningún micro y devuelve 404.
                         # No añadas micros debajo: su ruta nunca se alcanzaría.
                         # `unknown` no existe a propósito. Con `direct_response` Envoy no aplica CORS
