@@ -1,7 +1,7 @@
 # ADR 001 · Envoy como API Gateway
 
 - **Estado:** aceptado
-- **Fecha:** 21/12/2026
+- **Fecha:** 21/12/2026. Actualizado el 26/12/2026
 - **Responsables:** G1 (bloque común 4)
 - **Issue:** W1 (#60 de Memoria)
 
@@ -11,11 +11,21 @@
 2. Vive en su propio repo, `fis-library/gateway`.
 3. Solo enruta `/api/v1/<micro>/`, **sin excepciones** por micro.
 
+## Actualización (26/12/2026)
+
+Después de elegir Envoy se decidió que **el JWT lo valida cada micro, no el gateway** (W4, #63 de Memoria, descartada). Así, cada pareja mantiene esa característica avanzada en su micro.
+
+- El gateway reenvía la cabecera `Authorization` sin comprobarla.
+- El límite de peticiones (W5) será **solo por IP**. Sin validar el token, el gateway no puede fiarse del usuario que trae.
+- **Envoy sigue siendo la opción elegida.** Leer el JWKS de Auth ya no es una ventaja que usemos, y sin ese requisito Kong, APISIX y nginx quedan más cerca. Se mantiene porque da `Retry-After` y el formato de los errores sin scripts, y porque el enrutado y CORS ya funcionan con él.
+
+El resto del documento recoge la comparación tal como se hizo el 21/12.
+
 ## Contexto
 
 El frontend necesita una entrada única a ocho micros hechos por cinco parejas, unos en Django y otro en Node. El reparto inicial proponía nginx, pero después se decidió desplegar en Kubernetes. Todavía no se ha elegido el clúster.
 
-También está abierto si el JWT se valida en el gateway, en cada micro o en los dos. La herramienta no debe obligarnos a elegir ahora.
+Cuando se tomó esta decisión también estaba abierto si el JWT se validaría en el gateway, en cada micro o en los dos. La herramienta no debía obligarnos a elegir.
 
 ### Qué necesitamos
 
@@ -25,8 +35,8 @@ También está abierto si el JWT se valida en el gateway, en cada micro o en los
 | Responder los errores propios con `{code, message}` | W2 |
 | Generar y propagar `X-Request-ID` | W2 |
 | CORS | W3 |
-| Validar JWT RS256 con el JWKS de Auth, que permite rotar claves | W4 |
-| Limitar por IP y por usuario, con 429 y `Retry-After` | W5 |
+| Validar JWT RS256 con el JWKS de Auth, que permite rotar claves | W4 (descartada después) |
+| Limitar por IP y por usuario, con 429 y `Retry-After` | W5 (al final, solo por IP) |
 | Funcionar igual en local y en Kubernetes, sin licencia de pago | W6 |
 
 ## Opciones comparadas
@@ -69,7 +79,7 @@ El 21/12/2026 se arrancó Envoy 1.40.2 en Docker con un JWKS y un servicio de pr
 | Un usuario supera su límite | 429 con `Retry-After` | 429, `Retry-After: 20` |
 | Otro usuario, a la vez | 200 | 200 |
 
-El 401 y el 429 llegan por defecto como texto plano. Habrá que darles el formato `{code, message}`. La prueba no cubre CORS, `X-Request-ID`, los errores de un micro caído ni Kubernetes.
+El 429 llega por defecto como texto plano. Habrá que darle el formato `{code, message}` en W5. La prueba no cubre CORS, `X-Request-ID`, los errores de un micro caído ni Kubernetes.
 
 ## Rutas
 
@@ -101,17 +111,16 @@ El gateway tiene su propia imagen, su CI y sus versiones, como cualquier micro. 
 
 **A favor**
 - Los micros se añaden o cambian en un solo sitio, siempre con la misma regla.
-- Auth puede rotar sus claves sin tocar el gateway.
+- Auth puede cambiar sus claves sin tocar el gateway.
 
 **En contra**
 - La configuración de Envoy es larga y cuesta más de leer que la de Kong o nginx.
 - Los límites se cuentan en cada réplica. Con varias réplicas, uno global necesita un servicio aparte con Redis.
-- Para limitar por usuario, el gateway tiene que verificar el JWT, aunque también lo hagan los micros.
+- Como el gateway no valida el JWT, las peticiones sin un token válido llegan hasta el micro, y no se puede limitar por usuario.
 - Los grupos con rutas fuera de su prefijo tienen que moverlas.
 - `app` tendrá un submódulo más.
 
 **Pendiente**
-- Dónde se valida el JWT (W4).
 - Si hace falta Redis, según el número de réplicas (W5).
 - Cómo se despliega en el clúster: Envoy con este mismo archivo o Envoy Gateway (W6).
 

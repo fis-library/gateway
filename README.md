@@ -61,6 +61,10 @@ Para añadir otro, en `envoy.yaml`: una ruta en `routes`, **encima de la última
 
 La última ruta recoge todo lo que no es de ningún micro y devuelve 404. Lo que se ponga debajo nunca se alcanza.
 
+## Autenticación
+
+El gateway **no valida el JWT**: pasa la cabecera `Authorization` tal cual y la valida cada micro.
+
 ## Errores
 
 Los errores de los micros llegan sin cambios. Los del propio gateway tienen el formato común:
@@ -87,7 +91,7 @@ El navegador solo deja que una página lea las respuestas del gateway si su orig
 - Por el proxy de Vite no interviene CORS. Hace falta al llamar directamente al gateway.
 - El frontend puede leer las cabeceras `X-Request-ID`, `Location` y `Retry-After`.
 - No se permiten cookies: el token va en `Authorization`.
-- CORS solo afecta a los navegadores. No sustituye a la validación del JWT.
+- CORS solo afecta a los navegadores. No sustituye a la validación del JWT, que hace cada micro.
 
 ### Dónde se configuran los orígenes
 
@@ -128,8 +132,7 @@ pytest
 
 ## Pendiente
 
-- Validación del JWT (W4)
-- Límite de peticiones (W5)
+- Límite de peticiones por IP (W5)
 - Despliegue (W6). Al desplegar, añadir en `envoy.yaml` el dominio del frontend de producción a los orígenes de CORS, si no es el mismo que el del gateway
 - CI (W7)
 
