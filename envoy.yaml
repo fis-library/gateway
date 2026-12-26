@@ -1,5 +1,5 @@
 # Configuración del API Gateway de bUkS.
-# Para añadir un micro: una ruta en `routes` y su cluster en `clusters`.
+# Para añadir un micro: una ruta en `routes`, encima de la última, y su cluster en `clusters`.
 static_resources:
   listeners:
     - name: http
@@ -42,22 +42,22 @@ static_resources:
                   mappers:
                     - filter:
                         status_code_filter:
-                          comparison: {op: EQ, value: {default_value: 404, runtime_key: unused}}
+                          comparison: {op: EQ, value: {default_value: 404}}
                       body_format_override:
                         json_format: {code: NOT_FOUND, message: "La ruta no existe."}
                     - filter:
                         status_code_filter:
-                          comparison: {op: EQ, value: {default_value: 502, runtime_key: unused}}
+                          comparison: {op: EQ, value: {default_value: 502}}
                       body_format_override:
                         json_format: {code: BAD_GATEWAY, message: "El servicio ha dado una respuesta no válida."}
                     - filter:
                         status_code_filter:
-                          comparison: {op: EQ, value: {default_value: 503, runtime_key: unused}}
+                          comparison: {op: EQ, value: {default_value: 503}}
                       body_format_override:
                         json_format: {code: SERVICE_UNAVAILABLE, message: "El servicio no está disponible. Inténtalo más tarde."}
                     - filter:
                         status_code_filter:
-                          comparison: {op: EQ, value: {default_value: 504, runtime_key: unused}}
+                          comparison: {op: EQ, value: {default_value: 504}}
                       body_format_override:
                         json_format: {code: GATEWAY_TIMEOUT, message: "El servicio ha tardado demasiado en responder."}
                   body_format:
@@ -65,11 +65,29 @@ static_resources:
 
                 route_config:
                   name: micros
+                  # Permite que la última ruta apunte a un cluster que no existe.
+                  # A cambio, Envoy no avisa de una errata en las demás: lo hace tests/test_config.py.
+                  validate_clusters: false
                   virtual_hosts:
                     - name: buks
                       domains: ["*"]
+
+                      # CORS: qué páginas web pueden llamar al gateway desde el navegador.
+                      # Se configura solo aquí. Los micros no deben hacerlo.
+                      typed_per_filter_config:
+                        envoy.filters.http.cors:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
+                          # PENDIENTE (W6): al desplegar en producción, añadir aquí el dominio del frontend.
+                          allow_origin_string_match:
+                            - exact: http://localhost:5173
+                          allow_methods: GET, POST, PUT, PATCH, DELETE
+                          allow_headers: authorization, content-type, x-request-id
+                          expose_headers: x-request-id, location, retry-after
+                          max_age: "600"
+                          # A los orígenes no permitidos les contesta el gateway, no el micro.
+                          forward_not_matching_preflights: false
+
                       # Prefijo estricto (ADR 001). La ruta llega completa al micro.
-                      # Lo que no encaja en ninguna devuelve 404.
                       routes:
                         - {match: {prefix: /api/v1/authentication/}, route: {cluster: authentication, timeout: 15s}}
                         - {match: {prefix: /api/v1/catalogue/}, route: {cluster: catalogue, timeout: 15s}}
@@ -79,8 +97,17 @@ static_resources:
                         - {match: {prefix: /api/v1/reviews/}, route: {cluster: reviews, timeout: 15s}}
                         - {match: {prefix: /api/v1/recommendations/}, route: {cluster: recommendations, timeout: 15s}}
                         - {match: {prefix: /api/v1/library/}, route: {cluster: library, timeout: 15s}}
+                        # SIEMPRE LA ÚLTIMA: recoge lo que no encaja con ningún micro y devuelve 404.
+                        # No añadas micros debajo: su ruta nunca se alcanzaría.
+                        # `unknown` no existe a propósito. Con `direct_response` Envoy no aplica CORS
+                        # y el frontend no podría leer el error.
+                        - {match: {prefix: /}, route: {cluster: unknown, cluster_not_found_response_code: NOT_FOUND}}
 
                 http_filters:
+                  - name: envoy.filters.http.cors
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.Cors
+                  # El router va siempre el último: es el que envía la petición al micro.
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
