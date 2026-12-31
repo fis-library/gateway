@@ -1,7 +1,7 @@
 # ADR 001 · Envoy como API Gateway
 
 - **Estado:** aceptado
-- **Fecha:** 21/12/2026. Actualizado el 26/12/2026
+- **Fecha:** 21/12/2026. Actualizado el 31/12/2026
 - **Responsables:** G1 (bloque común 4)
 - **Issue:** W1 (#60 de Memoria)
 
@@ -18,6 +18,15 @@ Después de elegir Envoy se decidió que **el JWT lo valida cada micro, no el ga
 - El gateway reenvía la cabecera `Authorization` sin comprobarla.
 - El límite de peticiones (W5) será **solo por IP**. Sin validar el token, el gateway no puede fiarse del usuario que trae.
 - **Envoy sigue siendo la opción elegida.** Leer el JWKS de Auth ya no es una ventaja que usemos, y sin ese requisito Kong, APISIX y nginx quedan más cerca. Se mantiene porque da `Retry-After` y el formato de los errores sin scripts, y porque el enrutado y CORS ya funcionan con él.
+
+## Límite de peticiones (31/12/2026)
+
+Decidido en W5 (#64 de Memoria):
+
+- **15 peticiones por minuto e IP en cada ruta sensible** de Auth y **600 para todas las demás juntas**. Son sensibles login, registro, verificación del email y recuperación de la contraseña.
+- **Los contadores se guardan en Envoy, sin Redis.** Habrá un solo gateway en la VM. Redis obligaría a mantener dos piezas más y a consultarlas en cada petición. A cambio, los contadores se pierden al reiniciar.
+- **La IP es la de la conexión.** `X-Forwarded-For` se ignora, porque el cliente puede falsearla. Con un proxy HTTPS delante habrá que confiar en la que añada él (W6).
+- **Solo limita el gateway**, así que los micros no declaran el 429 en su OpenAPI. Lo declara el contrato de `docs`.
 
 El resto del documento recoge la comparación tal como se hizo el 21/12.
 
@@ -122,12 +131,11 @@ El gateway tiene su propia imagen, su CI y sus versiones, como cualquier micro. 
 - `app` tendrá un submódulo más.
 
 **Pendiente**
-- Si hace falta Redis, según el número de réplicas (W5).
 - Cómo se despliega en el clúster: Envoy con este mismo archivo o Envoy Gateway (W6).
 
 ## Cuándo revisar esta decisión
 
-Si se elige un clúster en el que Envoy Gateway simplifique el despliegue, o si mantener el archivo de Envoy nos cuesta más de lo que aporta.
+Si se elige un clúster en el que Envoy Gateway simplifique el despliegue, o si mantener el archivo de Envoy nos cuesta más de lo que aporta. Si llega a haber varias réplicas del gateway, hay que revisar también los contadores: cada una llevaría su cuenta.
 
 ## Fuentes
 

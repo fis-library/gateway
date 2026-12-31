@@ -1,0 +1,107 @@
+"""Límite de peticiones por IP.
+
+Las peticiones salen de los contenedores de los micros simulados: cada uno tiene su IP.
+Cada test usa un contenedor distinto para no gastar el límite de los demás.
+"""
+import json
+import time
+
+import pytest
+
+from conftest import SERVICES, STRICT_PATHS, compose
+
+pytestmark = pytest.mark.usefixtures("gateway")
+
+GENERAL_LIMIT = 600
+STRICT_LIMIT = 15
+AUTH = "/api/v1/authentication"
+FRONTEND = "http://localhost:5173"
+
+# Hace las peticiones seguidas por la misma conexión, sin retocar la ruta.
+CLIENT = """
+import http.client, json, sys
+connection = http.client.HTTPConnection("gateway", 8080, timeout=25)
+responses = []
+for method, path, headers in json.load(sys.stdin):
+    connection.request(method, path, headers=headers)
+    response = connection.getresponse()
+    body = response.read().decode()
+    responses.append({
+        "status": response.status,
+        "headers": {name.lower(): value for name, value in response.getheaders()},
+        "body": body,
+    })
+print(json.dumps(responses))
+"""
+
+
+def send(client, paths, method="GET", headers=None):
+    """Envía una petición a cada ruta desde el contenedor `client`."""
+    calls = json.dumps([(method, path, headers or {}) for path in paths])
+    result = compose("exec", "-T", client, "python", "-c", CLIENT, input=calls, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+def statuses(responses):
+    return [response["status"] for response in responses]
+
+
+@pytest.mark.parametrize("path", STRICT_PATHS)
+def test_strict_route_has_its_own_limit(path):
+    # El mismo cliente en las seis: agotar una no gasta las demás.
+    responses = send("catalogue", [f"{AUTH}/{path}"] * (STRICT_LIMIT + 1), method="POST")
+    assert statuses(responses) == [200] * STRICT_LIMIT + [429]
+
+
+def test_general_limit_adds_up_all_services_but_not_strict_routes():
+    # Un margen de 100, porque el contador se rellena mientras se envían.
+    paths = [f"/api/v1/{SERVICES[i % len(SERVICES)]}/health" for i in range(GENERAL_LIMIT + 100)]
+    received = statuses(send("authentication", paths))
+    assert received[:GENERAL_LIMIT] == [200] * GENERAL_LIMIT
+    assert 429 in received[GENERAL_LIMIT:]
+
+    assert statuses(send("authentication", [f"{AUTH}/login"])) == [200]
+
+
+def test_blocked_ip_does_not_affect_others():
+    path = f"{AUTH}/login"
+    assert statuses(send("notifications", [path] * (STRICT_LIMIT + 1)))[-1] == 429
+    assert statuses(send("library", [path])) == [200]
+
+
+def test_forged_ip_does_not_avoid_the_limit():
+    path = f"{AUTH}/login"
+    send("stats-progress", [path] * STRICT_LIMIT)
+    assert statuses(send("stats-progress", [path], headers={"X-Forwarded-For": "203.0.113.7"})) == [429]
+
+
+def test_other_spellings_do_not_avoid_the_strict_limit():
+    send("buddy-reads", [f"{AUTH}/login"] * STRICT_LIMIT)
+    spellings = [f"{AUTH}/login?x=1", f"{AUTH}/logi%6E", f"{AUTH}/x/../login"]
+    assert statuses(send("buddy-reads", spellings)) == [429] * len(spellings)
+
+
+def test_preflights_are_free_and_429_is_readable_by_frontend():
+    path = f"{AUTH}/login"
+    preflight = {"Origin": FRONTEND, "Access-Control-Request-Method": "POST"}
+    assert set(statuses(send("recommendations", [path] * (STRICT_LIMIT + 5), "OPTIONS", preflight))) == {200}
+
+    headers = {"Origin": FRONTEND, "X-Request-ID": "abc-123"}
+    responses = send("recommendations", [path] * (STRICT_LIMIT + 1), "POST", headers)
+    assert statuses(responses) == [200] * STRICT_LIMIT + [429]
+
+    limited = responses[-1]
+    assert limited["headers"]["content-type"] == "application/json"
+    assert json.loads(limited["body"]) == {
+        "code": "RATE_LIMITED",
+        "message": "Demasiadas peticiones. Espera unos segundos.",
+    }
+    assert limited["headers"]["x-request-id"] == "abc-123"
+    assert limited["headers"]["access-control-allow-origin"] == FRONTEND
+    assert "retry-after" in limited["headers"]["access-control-expose-headers"]
+
+    # Quien espera lo que dice Retry-After vuelve a entrar.
+    wait = int(limited["headers"]["retry-after"])
+    assert 1 <= wait <= 60 / STRICT_LIMIT
+    time.sleep(wait)
+    assert statuses(send("recommendations", [path])) == [200]

@@ -17,10 +17,19 @@ SERVICES = [
     "recommendations",
     "library",
 ]
+# Rutas de Auth con el límite de peticiones estricto.
+STRICT_PATHS = [
+    "login",
+    "register",
+    "verify-email",
+    "verify-email/resend",
+    "password/forgot",
+    "password/reset",
+]
 
 
-def compose(*args):
-    subprocess.run(["docker", "compose", "-f", str(COMPOSE_FILE), *args], check=True)
+def compose(*args, **kwargs):
+    return subprocess.run(["docker", "compose", "-f", str(COMPOSE_FILE), *args], check=True, **kwargs)
 
 
 def wait_for(service, status=200, timeout=40):

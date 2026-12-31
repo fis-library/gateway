@@ -76,12 +76,34 @@ Los errores de los micros llegan sin cambios. Los del propio gateway tienen el f
 | Estado | `code` | Cuándo |
 |---|---|---|
 | 404 | `NOT_FOUND` | La ruta no es de ningún micro |
+| 429 | `RATE_LIMITED` | La IP ha hecho demasiadas peticiones ([límites](#límite-de-peticiones)) |
 | 502 | `BAD_GATEWAY` | El micro ha dado una respuesta que no es HTTP válido |
 | 503 | `SERVICE_UNAVAILABLE` | El micro está apagado o no existe |
 | 504 | `GATEWAY_TIMEOUT` | El micro tarda más de 15 segundos |
 | Otro | `GATEWAY_ERROR` | Cualquier otro error del gateway |
 
 No hay reintentos, para no repetir un `POST` por error.
+
+## Límite de peticiones
+
+El gateway limita las peticiones **por IP**. Al pasarse responde 429, y `Retry-After` dice cuántos segundos hay que esperar.
+
+| Rutas | Por minuto e IP | Contador |
+|---|---|---|
+| De Auth: `login`, `register`, `verify-email`, `verify-email/resend`, `password/forgot` y `password/reset` | 15 | Uno por ruta |
+| Todas las demás, incluidas `/health` y `/ready` | 600 | Uno para todas juntas |
+
+- Se pueden gastar todas de golpe. Después se recuperan poco a poco: una cada 4 segundos en las estrictas y 10 por segundo en las demás.
+- Las peticiones a las rutas estrictas no gastan del límite general, y los `OPTIONS` del navegador no gastan de ninguno.
+- Los contadores están en la memoria de Envoy: se ponen a cero al reiniciar el gateway.
+- Quienes comparten IP comparten límite, por ejemplo en la misma wifi. En local, con Docker Desktop, todo lo que sale de tu equipo cuenta como una sola IP.
+- Las llamadas entre micros no pasan por el gateway y no gastan.
+
+### Cambiar los límites
+
+En `envoy.yaml`, busca `LÍMITE GENERAL` o `LÍMITE ESTRICTO` y cambia `max_tokens` (cuántas se pueden hacer de golpe) y `tokens_per_fill` (cuántas se recuperan por minuto). Cambia también los números de `tests/test_rate_limit.py` y de esta tabla.
+
+Para que otra ruta sea estricta, copia una de las que usan `*strict_limit`, déjala **encima** de la ruta de su micro y añádela a `STRICT_PATHS` en `tests/conftest.py`. Si no es de Auth, hay que adaptar también los tests.
 
 ## CORS
 
@@ -132,8 +154,9 @@ pytest
 
 ## Pendiente
 
-- Límite de peticiones por IP (W5)
-- Despliegue (W6). Al desplegar, añadir en `envoy.yaml` el dominio del frontend de producción a los orígenes de CORS, si no es el mismo que el del gateway
+- Despliegue (W6):
+  - Si hay un proxy HTTPS delante, añadir `xff_num_trusted_hops: 1` en `envoy.yaml`. Sin eso, todos los usuarios compartirían el límite de peticiones. El proxy tiene que añadir la IP del cliente a `X-Forwarded-For`, y el puerto del gateway no debe quedar abierto a internet, porque se podría falsear la IP
+  - Añadir en `envoy.yaml` el dominio del frontend de producción a los orígenes de CORS, si no es el mismo que el del gateway
 - CI (W7)
 
 ## Ramas
