@@ -93,7 +93,7 @@ def test_slow_service_returns_504():
     assert_gateway_error(call("/api/v1/library/slow"), 504, "GATEWAY_TIMEOUT")
 
 
-@pytest.mark.parametrize("status", [404, 422, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [404, 422, 429, 500, 502, 503, 504])
 def test_service_errors_are_not_modified(status):
     response = call(f"/api/v1/library/status/{status}")
     assert response.status_code == status
