@@ -19,6 +19,9 @@ static_resources:
                 use_remote_address: true
                 # Resuelve los `..` antes de elegir la ruta, para que no se salten el prefijo.
                 normalize_path: true
+                # Rechaza con 400 las rutas con %2F o %5C. Los micros los leen como `/` y `\`, pero Envoy no,
+                # y `password%2Fforgot` se saltaría el límite estricto.
+                path_with_escaped_slashes_action: REJECT_REQUEST
 
                 # X-Request-ID: conserva el que llega, lo genera si falta y lo devuelve siempre.
                 preserve_external_request_id: true

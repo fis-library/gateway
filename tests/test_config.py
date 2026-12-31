@@ -41,6 +41,15 @@ def test_strict_routes_go_first_and_reach_auth():
     assert all(route["route"] == auth["route"] for route in STRICT_ROUTES)
 
 
+def test_every_limit_counts_by_ip():
+    general = next(f["typed_config"] for f in HTTP["http_filters"] if f["name"] == RATE_LIMIT)
+    for limit in [general] + [route["typed_per_filter_config"][RATE_LIMIT] for route in STRICT_ROUTES]:
+        assert limit["rate_limits"] == [{"actions": [{"remote_address": {}}]}]
+        assert [descriptor["entries"] for descriptor in limit["descriptors"]] == [[{"key": "remote_address"}]]
+        # Por defecto Envoy solo recuerda 20 IP.
+        assert limit["max_dynamic_descriptors"] == 1000
+
+
 def test_routes_clusters_and_tested_services_match():
     routes = [route["route"]["cluster"] for route in SERVICE_ROUTES]
     assert sorted(routes) == sorted(CLUSTERS) == sorted(SERVICES)

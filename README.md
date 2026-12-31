@@ -59,6 +59,8 @@ Solo pasan `/api/v1/<micro>` y todo lo que cuelga de ella, y la ruta llega compl
 
 Para añadir otro, en `envoy.yaml`: una ruta en `routes`, **encima de la última**, y su cluster en `clusters`. Añade también su nombre en los tests.
 
+Una ruta con una barra codificada (`%2F` o `%5C`) se rechaza con 400, porque serviría para saltarse el límite estricto. En los parámetros, detrás de `?`, sí se pueden usar.
+
 La última ruta recoge todo lo que no es de ningún micro y devuelve 404. Lo que se ponga debajo nunca se alcanza.
 
 ## Autenticación

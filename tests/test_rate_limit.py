@@ -35,11 +35,21 @@ print(json.dumps(responses))
 """
 
 
-def send(client, paths, method="GET", headers=None):
-    """Envía una petición a cada ruta desde el contenedor `client`."""
-    calls = json.dumps([(method, path, headers or {}) for path in paths])
-    result = compose("exec", "-T", client, "python", "-c", CLIENT, input=calls, capture_output=True, text=True)
+def send_calls(client, calls):
+    """Envía peticiones `(método, ruta, cabeceras)` desde el contenedor `client`.
+
+    Para comprobar que un límite está agotado, hay que gastarlo en la misma llamada:
+    entre dos llamadas pueden pasar los segundos que tarda en recuperarse una petición.
+    """
+    result = compose(
+        "exec", "-T", client, "python", "-c", CLIENT, input=json.dumps(calls), capture_output=True, text=True
+    )
     return json.loads(result.stdout)
+
+
+def send(client, paths, method="GET", headers=None):
+    """Envía a cada ruta una petición con el mismo método y las mismas cabeceras."""
+    return send_calls(client, [(method, path, headers or {}) for path in paths])
 
 
 def statuses(responses):
@@ -71,14 +81,22 @@ def test_blocked_ip_does_not_affect_others():
 
 def test_forged_ip_does_not_avoid_the_limit():
     path = f"{AUTH}/login"
-    send("stats-progress", [path] * STRICT_LIMIT)
-    assert statuses(send("stats-progress", [path], headers={"X-Forwarded-For": "203.0.113.7"})) == [429]
+    calls = [("GET", path, {})] * STRICT_LIMIT + [("GET", path, {"X-Forwarded-For": "203.0.113.7"})]
+    assert statuses(send_calls("stats-progress", calls)) == [200] * STRICT_LIMIT + [429]
 
 
 def test_other_spellings_do_not_avoid_the_strict_limit():
-    send("buddy-reads", [f"{AUTH}/login"] * STRICT_LIMIT)
     spellings = [f"{AUTH}/login?x=1", f"{AUTH}/logi%6E", f"{AUTH}/x/../login"]
-    assert statuses(send("buddy-reads", spellings)) == [429] * len(spellings)
+    received = statuses(send("buddy-reads", [f"{AUTH}/login"] * STRICT_LIMIT + spellings))
+    assert received == [200] * STRICT_LIMIT + [429] * len(spellings)
+
+
+@pytest.mark.parametrize("path", ["password%2Fforgot", "password%2Freset", "verify-email%2Fresend"])
+def test_escaped_slashes_are_rejected(path):
+    # Auth lee %2F como `/`: si pasara, tendría el límite general en vez del estricto.
+    [response] = send("library", [f"{AUTH}/{path}"], method="POST")
+    assert response["status"] == 400
+    assert json.loads(response["body"])["code"] == "GATEWAY_ERROR"
 
 
 def test_preflights_are_free_and_429_is_readable_by_frontend():
